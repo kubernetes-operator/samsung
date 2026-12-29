@@ -35,9 +35,14 @@ def _basic_header(user: str, password: str) -> dict:
 def _dashboard_auth_env(monkeypatch, tmp_path):
     """각 테스트를 격리: 자격증명 저장소를 임시 파일로(기본 admin/password), 캐시 초기화."""
     monkeypatch.delenv("DASHBOARD_USERNAME", raising=False)
-    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "setup-only-fixture")
     monkeypatch.setenv("DASHBOARD_CREDENTIALS_PATH", str(tmp_path / "creds.json"))
     dashboard_app.auth.reset_store_cache()
+    setup = TestClient(dashboard_app.app)
+    setup.post('/login',data={'username':_TEST_USER,'password':'setup-only-fixture'},follow_redirects=False)
+    assert setup.get('/api/flows').status_code == 403
+    assert setup.post('/api/auth/ui/password',json={'current_password':'setup-only-fixture',
+        'new_password':_TEST_PASS,'confirm_password':_TEST_PASS}).status_code == 200
     yield
     dashboard_app.auth.reset_store_cache()
 

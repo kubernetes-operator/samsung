@@ -34,10 +34,14 @@ class AccountStore(auth.CredentialStore):
         try:pages=page_policy.normalize(PROJECT,role,pages)
         except (ValueError,TypeError):role='viewer';pages=[]
         return {'username':username,'role':role,'pages':pages}
+    def pending(self,username):
+        with self._lock:
+            return bool(self._record(username).get('mustChangePassword',False))
     def access(self,username):
         with self._lock:return self._access(username)
     def summary(self,username):
         with self._lock:
+            if self.pending(username):return {'username':username,'mustChangePassword':True}
             value=self._access(username)
             return {**value,'pages':page_policy.effective(PROJECT,value['role'],value['pages']),'availablePages':page_policy.PAGES[PROJECT],'canManageUsers':value['role']=='admin','passwordMinLength':auth.MIN_PASSWORD_LEN,'supportsUsernameChange':True}
     def list_users(self):
@@ -79,7 +83,7 @@ class AccountStore(auth.CredentialStore):
             if self._record(username) is not None:raise AccountError('이미 존재하는 사용자입니다',409)
             if 'web_users' in self._data and not isinstance(self._data['web_users'],dict):raise AccountError('계정 저장 상태를 확인할 수 없습니다',503)
             salt=secrets.token_bytes(16)
-            self._data.setdefault('web_users',{})[username]={'salt':salt.hex(),'hash':auth._hash_password(password,salt).hex(),'session_secret':secrets.token_hex(32),'role':role,'pages':pages}
+            self._data.setdefault('web_users',{})[username]={'mustChangePassword':True,'salt':salt.hex(),'hash':auth._hash_password(password,salt).hex(),'session_secret':secrets.token_hex(32),'role':role,'pages':pages}
         return {'ok':True}
     def edit_user(self,username,changes):
         with self._change():
@@ -101,6 +105,7 @@ class AccountStore(auth.CredentialStore):
                 target,_=self._validate(target,self._access(username)['role'],self._access(username)['pages'])
                 if self._record(target) is not None:raise AccountError('이미 존재하는 사용자입니다',409)
             if new_password:
+                record['mustChangePassword']=False
                 salt=secrets.token_bytes(16);record['salt']=salt.hex();record['hash']=auth._hash_password(new_password,salt).hex()
             record['session_secret']=secrets.token_hex(32)
             if username==self._data['username']:self._data['username']=target
@@ -111,6 +116,8 @@ class AccountStore(auth.CredentialStore):
             new_username=(new_username or '').strip()
             if new_password or confirm_password:
                 if new_password!=confirm_password:raise AccountError('새 비밀번호가 일치하지 않습니다')
+                if new_password==current_password or (self.pending(username) and len(new_password)<8):
+                    raise AccountError('8자 이상의 다른 비밀번호를 입력하세요')
                 self._password(new_password)
             if (not new_username or new_username==username) and not new_password:raise AccountError('변경할 내용이 없습니다')
             self.update_credentials(username=username,new_username=new_username or None,new_password=new_password or None,strict=strict)

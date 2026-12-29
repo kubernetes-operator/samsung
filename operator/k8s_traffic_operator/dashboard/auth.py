@@ -58,6 +58,7 @@ class CredentialStore:
         pw = os.getenv("DASHBOARD_PASSWORD") or DEFAULT_PASSWORD
         return {
             "version": 1,
+            "mustChangePassword": True,
             "username": user,
             "salt": salt.hex(),
             "hash": _hash_password(pw, salt).hex(),

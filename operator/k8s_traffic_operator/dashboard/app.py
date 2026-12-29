@@ -166,8 +166,14 @@ async def _auth_middleware(request: Request, call_next):
         return RedirectResponse(f"{prefix}/login?{urlencode({'next':nxt})}",status_code=302)
     try:access=auth.get_store().access(user)
     except AccountError:return JSONResponse({'detail':'다시 로그인해 주세요'},status_code=401)
+    if auth.get_store().pending(user) and (request.method,request.url.path) not in {
+        ('GET','/first-login'), ('GET','/api/auth/ui/session'), ('POST','/api/auth/ui/password'), ('POST','/logout')
+    }:
+        if request.url.path.startswith('/api') or request.method!='GET':
+            return JSONResponse({'code':'PASSWORD_CHANGE_REQUIRED'},status_code=403)
+        return RedirectResponse(_url_prefix()+'/first-login',status_code=303)
     page=_web_page(request.url.path)
-    if access['role']!='admin' and (page is None or not page_policy.allowed('samsung',access['role'],access['pages'],page)):
+    if request.url.path!='/first-login' and access['role']!='admin' and (page is None or not page_policy.allowed('samsung',access['role'],access['pages'],page)):
         return JSONResponse({'detail':'이 페이지에 접근할 권한이 없습니다'},status_code=403)
     if request.url.path.startswith('/api/auth/') and request.method not in ('GET','HEAD','OPTIONS'):
         origin=request.headers.get('origin')
@@ -1747,6 +1753,7 @@ def _web_page(path):
 
 def _authorized_next(username,value):
     prefix=_url_prefix();access=auth.get_store().access(username)
+    if auth.get_store().pending(username):return prefix+'/first-login'
     candidate=_safe_next(value);decoded=unquote(candidate)
     path=urlsplit(candidate).path
     if prefix and (path==prefix or path.startswith(prefix+'/')):path=path[len(prefix):] or '/'
@@ -1777,6 +1784,19 @@ class UIPassword(BaseModel):
 class UIUsername(BaseModel):
     current_password:str
     new_username:str
+
+@app.get('/first-login',response_class=HTMLResponse)
+def first_login():
+    from .first_login import JS
+    if not auth.get_store().pending(current_user()):
+        return RedirectResponse(_url_prefix()+'/',status_code=303)
+    return HTMLResponse('<!doctype html><html lang="ko" class="ws-app ws-project-samsung"><meta name="viewport" content="width=device-width,initial-scale=1"><title>비밀번호 변경</title><style>'+_STYLE+'</style><body><script>'+JS+'''
+firstLogin(async body=>{
+ const response=await fetch('./api/auth/ui/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!response.ok)throw Error();
+},async()=>{await fetch('./logout',{method:'POST'});location.replace('./login');});
+</script></body></html>''')
+
 
 @app.get('/api/auth/ui/session')
 def ui_session():return _account_action(auth.get_store().summary,current_user())

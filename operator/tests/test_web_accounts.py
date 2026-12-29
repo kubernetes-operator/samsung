@@ -15,13 +15,20 @@ USER='primary-fixture';PASSWORD='primary-fixture-password'
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch,tmp_path):
     monkeypatch.setenv('DASHBOARD_CREDENTIALS_PATH',str(tmp_path/'fixture.json'))
-    monkeypatch.setenv('DASHBOARD_USERNAME',USER);monkeypatch.setenv('DASHBOARD_PASSWORD',PASSWORD)
+    monkeypatch.setenv('DASHBOARD_USERNAME',USER);monkeypatch.setenv('DASHBOARD_PASSWORD','setup-only-fixture')
     monkeypatch.delenv('DASHBOARD_URL_PREFIX',raising=False)
     monkeypatch.setattr(dashboard.data,'fetch_policies',lambda:[])
     monkeypatch.setattr(dashboard.hubble_flows,'fetch_summary',lambda **kwargs:FlowSummary(total=0,shown=0,scope='app'))
     auth.reset_store_cache()
+    activate(USER,PASSWORD)
     yield
     auth.reset_store_cache()
+
+def activate(username,password):
+    client,_=login(username,'setup-only-fixture')
+    assert client.get('/api/auth/users').status_code==403
+    assert client.post('/api/auth/ui/password',json={'current_password':'setup-only-fixture',
+        'new_password':password,'confirm_password':password}).status_code==200
 
 def login(username=USER,password=PASSWORD):
     client=TestClient(dashboard.app)
@@ -31,7 +38,8 @@ def login(username=USER,password=PASSWORD):
 
 def basic(username,password):return {'Authorization':'Basic '+base64.b64encode((username+':'+password).encode()).decode()}
 
-def test_existing_file_and_signed_cookie_survive_extension(tmp_path):
+def test_existing_file_and_signed_cookie_survive_extension(tmp_path,monkeypatch):
+    monkeypatch.setenv('DASHBOARD_PASSWORD',PASSWORD)
     path=tmp_path/'original.json';native=auth.CredentialStore(str(path));token=native.issue_session(USER)
     before=path.read_bytes();store=AccountStore(str(path))
     assert path.read_bytes()==before
@@ -49,8 +57,9 @@ def test_existing_file_and_signed_cookie_survive_extension(tmp_path):
 
 def test_http_user_creation_grants_redirect_basic_and_immediate_revocation(monkeypatch):
     admin,_=login()
-    response=admin.post('/api/auth/users',json={'username':'reader','password':'reader-fixture-password','pages':['policies']})
+    response=admin.post('/api/auth/users',json={'username':'reader','password':'setup-only-fixture','pages':['policies']})
     assert response.status_code==200,response.text
+    activate('reader','reader-fixture-password')
     reader,response=login('reader','reader-fixture-password')
     assert response.headers['location']=='/policies'
     assert reader.get('/policies').status_code==200
@@ -68,7 +77,8 @@ def test_http_user_creation_grants_redirect_basic_and_immediate_revocation(monke
     assert reader.get('/api/auth/ui/session').json()['pages']==['settings']
 
 def test_confirmation_and_current_password_invalidate_own_sessions_only():
-    admin,_=login();admin.post('/api/auth/users',json={'username':'reader','password':'reader-fixture-password','pages':['policies']})
+    admin,_=login();admin.post('/api/auth/users',json={'username':'reader','password':'setup-only-fixture','pages':['policies']})
+    activate('reader','reader-fixture-password')
     reader,_=login('reader','reader-fixture-password');other,_=login('reader','reader-fixture-password')
     body={'current_password':'reader-fixture-password','new_password':'changed-fixture-password','confirm_password':'different-password'}
     assert reader.post('/api/auth/ui/password',json=body).status_code==400
@@ -84,7 +94,8 @@ def test_confirmation_and_current_password_invalidate_own_sessions_only():
     assert login('reader','changed-fixture-password')[0].get('/api/policies').status_code==200
 
 def test_secondary_legacy_settings_change_does_not_modify_primary():
-    admin,_=login();admin.post('/api/auth/users',json={'username':'reader','password':'reader-fixture-password','pages':[]})
+    admin,_=login();admin.post('/api/auth/users',json={'username':'reader','password':'setup-only-fixture','pages':[]})
+    activate('reader','reader-fixture-password')
     reader,_=login('reader','reader-fixture-password')
     response=reader.post('/settings',data={'current_password':'reader-fixture-password','new_password':'reader-new-password','confirm_password':'reader-new-password'})
     assert response.status_code==200,response.text
@@ -92,7 +103,8 @@ def test_secondary_legacy_settings_change_does_not_modify_primary():
     assert auth.get_store().verify('reader','reader-new-password')
 
 def test_primary_and_secondary_username_change_preserves_roles():
-    admin,_=login();admin.post('/api/auth/users',json={'username':'reader','password':'reader-fixture-password','pages':['policies']})
+    admin,_=login();admin.post('/api/auth/users',json={'username':'reader','password':'setup-only-fixture','pages':['policies']})
+    activate('reader','reader-fixture-password')
     reader,_=login('reader','reader-fixture-password')
     response=reader.post('/api/auth/ui/username',json={'current_password':'reader-fixture-password','new_username':'새사용자'})
     assert response.status_code==200,response.text

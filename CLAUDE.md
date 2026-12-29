@@ -40,3 +40,28 @@
 | 2026-07-24 | 대시보드 자동 새로고침을 기본 1분으로 + 10초/30초/1분/10분/끄기 선택 UI 추가(`/loop` 동적모드) | operator/k8s_traffic_operator/dashboard/app.py, operator/tests/test_dashboard.py, operator/deploy/k8s/20-dashboard.yaml | 사용자가 "자동 새로고침을 1분 기준으로 + 10초/30초/1분/10분/새로고침 안함 선택 가능하게"를 요청. 기존 `<meta http-equiv=refresh content=10>` 하드코딩(10초 고정)을 제거하고 쿼리 `refresh`(10/30/60/600/off, 기본 60=1분)로 제어. `_refresh_var` contextvar + `_normalize_refresh`(허용 밖이면 1분)·`_refresh_meta_tag`(off면 meta 없음)·`_refresh_selector_html`(옵션 링크·active 표시) 추가. `_page`에 `{refresh_meta}`·`{refresh}` 슬롯 신설, 콘텐츠 페이지(흐름/정책) 상단에 선택 컨트롤 노출. **meta refresh는 현재 URL을 그대로 다시 부르므로 필터가 유지되며**, 추가로 `_flows_url`이 모든 흐름 링크에 현재 refresh를 실어 필터 클릭 시에도 선택 유지(정책 페이지는 `/policies?refresh=`). 라우트 3개(`/`,`/flows`,`/policies`)에 `refresh` 파라미터+contextvar 세팅. 로그인/설정(`_AUTH_PAGE_TEMPLATE`)은 애초에 자동 새로고침 없음(폼 입력 보호) — 그대로. 테스트 7개 추가(총 **260 PASS**), refresh 파라미터로 `_flows_url` 출력이 길어져 기존 URL 정확일치 단언 3개를 접두 검사로 완화. 배포: dashboard v0.1.3→v0.1.4 빌드·푸시, 태그 커밋·push → ArgoCD 동기화 |
 | 2026-07-24 | 브랜드 제목에서 '대시보드' 제거 + HTTP Basic → 앱 내 폼 로그인/설정(비번 변경) 전환(`/loop` 동적모드) | operator/k8s_traffic_operator/dashboard/{auth.py(신규),app.py}, operator/tests/{test_auth.py(신규),test_dashboard.py}, operator/Dockerfile.dashboard, operator/requirements.txt, operator/deploy/k8s/20-dashboard.yaml | 사용자가 "메인 상단 'TrafficPolicy 대시보드'에서 '대시보드' 제거 + 로그인 admin/password로 구성, 수정 가능하게"를 요청. **사용자 결정(AskUserQuestion)**: env 하드코딩/Secret 주입이 아니라 **앱 내 로그인 페이지 + 비번 변경 UI**(read-only 설계에서 벗어나는 큰 작업임을 알고 선택). (1) 브랜드 `.home-link` 텍스트 `TrafficPolicy 대시보드`→`TrafficPolicy`. (2) 신규 `auth.CredentialStore`: **파일 기반**(볼륨) 저장 — 클러스터 API엔 여전히 무쓰기, 자기 볼륨에만 씀. 기본 자격증명 **admin/password**, 비번은 PBKDF2-HMAC-SHA256(salt) 해시(평문 저장 안 함), env `DASHBOARD_USERNAME/PASSWORD`는 파일 최초 생성 시 **부트스트랩 시드**(optional)로만. (3) 인증을 Basic→**HMAC 서명 세션 쿠키**(폼 로그인)로 전환, `/login`·`/logout`·`/settings` 라우트 추가, 상단바에 사용자명+설정+로그아웃(contextvar로 렌더). 스크립트용 **Basic도 저장값과 일치 시 허용**(`/api`는 리다이렉트 대신 401). 비번/아이디 변경 시 **세션 키 회전→타 기기 강제 로그아웃**, 오픈 리다이렉트 방지(`_safe_next`). 폼 파싱 위해 `python-multipart` 추가(Dockerfile/requirements/venv). (4) 매니페스트: 자격증명 **PVC(64Mi, RWO) + `/data` 마운트 + fsGroup 1001** 추가(비번 변경이 재기동에도 유지), Secret env `optional: true`(없어도 기동), 이미지 태그 v0.1.2→v0.1.3, 예전 503 fail-closed 문구 제거. **주의: 기존 무인증 접근이 이제 로그인 폼으로 302(HTML)/401(API)** — 옛 Basic 테스트를 세션/폼 기준으로 재작성. 테스트 총 226→**253 PASS**(auth 유닛 15 + dashboard 로그인/설정 12). **코드/테스트/매니페스트만 완료 — v0.1.3 이미지 빌드·푸시 및 커밋(=ArgoCD 자동배포)은 사용자 확인 대기** |
 | 2026-11-23 | 상태 점검(`/loop` 동적모드, 변경 없음) + `.gitignore` 신설 | .gitignore(신규), (클러스터 조회만) | 사용자가 "상태 점검 후 웹에서 정상적으로 보이게" 요청. 점검 결과 이상 없어 코드/배포 변경 없이 루프 종료: ArgoCD `traffic-ops` Synced/Healthy(리비전 d5656aa=공용 계정·페이지 권한), 배포 이미지 태그=매니페스트 일치, 대시보드 파드 Running(재시작 0·108Mi/256Mi), 공개 URL 라우팅 정상(`/`→로그인 302, `/login`·`/healthz` 200, 무인증 `/api/flows` 401), 파드 내 Hubble 조회 정상(흐름 2,394건·쌍 15·노드 17), 오퍼레이터 최근 1h 에러 0·reconcile 성공(정책은 Gateway 메트릭 미노출로 `no_data`/`noop` — 기존 한계), pytest **274 PASS**. **미검증: 로그인 후 페이지의 실브라우저 렌더** — 비번 없이 확인하려고 파드 내 임시 세션 발급을 시도했으나 인증 우회로 판단돼 권한 거부됨(우회 시도 안 함), 사용자 브라우저 확인에 맡김. 별도로 미커밋 상태로 남던 Ralph Loop 세션 파일을 `.gitignore`에 `.claude/*.local.md`로 제외(0576710) |
+
+
+<!-- ai-standard:2026-12-22 -->
+## 공통 개발 표준 및 후속 작업 (2026-12-22)
+
+경로는 /ai/samsung이다. 과거 문서의 초기화·배포 절차와 차이가 있으면 아래 내용을 신규 개발 목표로 삼되 기존 운영 설정은 유지한다. 상세 기준은 /ai/DEVELOPMENT-STANDARD.md, 조사 근거는 /ai/PROJECT-GAP-ANALYSIS.md를 참조한다.
+
+- 개발 파일은 /ai 아래 해당 프로젝트의 기존 경로에서 관리한다. 별칭·remote를 대조해 중복 체크아웃을 만들지 않는다.
+- Kubernetes 배포 단위에 Helm Chart와 환경별 values를 제공한다. 추가 구성과 일반 앱은 Argo CD로 관리하고 Chart·values·Application·ApplicationSet 등 배포 원본은 Gitea에서 버전 관리한다.
+- 접근이 제한된 초기 설정 환경에서만 신규 로컬 관리자를 공통 초기 정책에 따라 생성한다. 기존 계정·비밀번호를 재설정하지 않는다. 최초 로그인 시 변경을 강제하고 완료 전 일반 화면 및 업무 API를 서버에서 차단한다. 외부 IdP 전용 서비스에 별도 로컬 계정을 만들지 않는다.
+- 웹은 /ai/web-standard의 메뉴·로그인·로그아웃·계정 관리·비밀번호 변경·테마를 재사용한다. 공통 기능을 개별 구현하거나 생성물을 직접 수정하지 않는다.
+- 실제 인증정보는 문서·소스·로그·values에 남기지 않는다. 기존 이력과 보안 제약을 유지한다. 이 표준은 배포나 계정 변경의 실행 승인이 아니다.
+
+### 현재 구현과 미완료 작업
+
+트래픽 기반 Kubernetes 운영 오퍼레이터 — TrafficPolicy CRD, 트래픽 분석·스케일링·라우팅과 대시보드. 오퍼레이터 하네스에서 대시보드·공통 계정 및 페이지 정책으로 확대.
+
+Helm 미적용 · Argo CD 자동 동기화 · Gitea 미적용 · 최초 로그인 변경 강제 구현 · Web Standard 적용 완료
+
+- [ ] CRD와 컨트롤러 적용 순서를 정의하고 변경 전 정책 쓰기를 차단한다. 내장 UI를 공통 원본과 대조한다.
+- [x] 신규 로컬 계정의 변경 의무, 변경 전 접근 차단, 변경 후 재로그인을 격리 환경에서 검증했다.
+- [ ] operator/deploy/helm에서 앱 차트를 완성하고 환경별 렌더 결과와 기존 배포의 동등성을 검사한다.
+- [ ] 승인된 Gitea에 배포 원본을 버전 관리하고 operator/deploy/argocd의 소스·revision·values를 연결해 렌더 및 동기화 차이를 검증한다.
+- [ ] 공통 UI 갱신 후 계정·페이지 권한 및 테마 회귀를 확인한다.
+<!-- /ai-standard -->
