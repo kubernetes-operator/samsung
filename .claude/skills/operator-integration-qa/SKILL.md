@@ -3,6 +3,8 @@ name: operator-integration-qa
 description: "Kubernetes 트래픽 운영 오퍼레이터의 metrics/policy/actuator 모듈 간 경계면 정합성을 교차 비교로 검증한다. 스키마 필드 일치, CRD-코드 일치, kopf 핸들러 배선, 안전장치(cooldown/변경폭 제한) 구현 여부 확인 요청 시 사용. 모듈 완성 직후 점진 검증, 통합 전 최종 검증에 모두 사용."
 ---
 
+> 공통 기준: /ai/claude/agents/qa.md와 /ai/standards/20-deploy.md를 우선 따른다.
+
 # 오퍼레이터 통합 정합성 검증
 
 metrics→policy→actuator 파이프라인의 경계면을 양쪽 동시에 읽어 검증하는 절차.

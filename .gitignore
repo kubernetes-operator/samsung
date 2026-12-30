@@ -1,2 +1,6 @@
 # Claude Code 로컬 세션 상태 (ralph-loop 등)
 .claude/*.local.md
+
+# 표준 로컬 파일
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
